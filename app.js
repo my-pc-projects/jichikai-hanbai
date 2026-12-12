@@ -362,7 +362,8 @@ function renderSettings(){
     <p class="note">次の販売会を始めるときに使います。消す前に「集計」でExcel出力・記録ファイル送信を済ませてください。</p>
     <button class="btn danger wide" id="newEvent">記録を消して新しい販売会にする</button>
     <p class="note" style="margin-top:12px">販売会ID：${esc(config.eventId)}　スマホID：${esc(device.id)}</p>
-  </section>`;
+  </section>
+  ${installCard()}`;
   const readForm=()=>{
     app.querySelectorAll('[data-p]').forEach(el=>{const p=config.products[el.dataset.p],k=el.dataset.k;p[k]=k==='name'?el.value.trim():Math.max(0,int(el.value));});
     app.querySelectorAll('[data-v]').forEach(el=>{const v=config.vouchers[el.dataset.v],k=el.dataset.k;v[k]=k==='name'?el.value.trim():Math.max(0,int(el.value));});
@@ -390,6 +391,42 @@ function renderSettings(){
     config.eventId=rid(8);sales=[];received={};remote=null;cart=emptyCart();
     save(KEY.config,config);save(KEY.sales,sales);save(KEY.received,received);save(KEY.cart,cart);localStorage.removeItem(KEY.remote);
     toast('新しい販売会にしました');renderSettings();};
+  $('#installApp')&&($('#installApp').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();const r=await installPrompt.userChoice;installPrompt=null;if(r.outcome==='accepted')toast('ホーム画面にアプリを入れました');renderSettings();});
+  $('#wipeAll').onclick=wipeAll;
+}
+
+// ----- このスマホにアプリを入れる／消す -----
+let installPrompt=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(view==='settings')renderSettings();});
+addEventListener('appinstalled',()=>{installPrompt=null;if(view==='settings')renderSettings();});
+const isApple=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isInstalled=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function installCard(){
+  let how;
+  if(isApple())how=`<p class="note">iPhone・iPadは「ホーム画面に追加」をせず、Safariのまま使ってください（QRで受け取る設定や結果が届かなくなるため）。</p>`;
+  else if(isInstalled())how=`<p class="note">このスマホには<b>アプリとして入っています</b>。使い終わったら、下のボタンでデータを消してから、ホーム画面のアイコンを長押しして「アンインストール」してください。</p>`;
+  else if(installPrompt)how=`<p class="note">Androidは、ホーム画面にアプリとして入れられます。ほかのアプリと同じように、アイコンから開けて、使い終わったらアイコンの長押しで消せます。</p><button class="btn primary wide" id="installApp">ホーム画面にアプリとして入れる</button>`;
+  else how=`<p class="note">Androidでアプリとして入れるには、Chromeの「︙」→「ホーム画面に追加」→「インストール」を押します。使い終わったら、アイコンの長押しで消せます。</p>`;
+  return `<section class="card"><h2>このスマホにアプリを入れる・消す</h2>${how}
+    <h3>使い終わったとき</h3>
+    <p class="note">このスマホに残っている物品販売の記録・設定をすべて消します。<b>結果をまとめ役に渡し終えてから</b>押してください。ほかのアプリ（棚卸など）のデータは消えません。</p>
+    <button class="btn danger wide" id="wipeAll">このスマホから物品販売のデータを全部消す</button></section>`;
+}
+async function wipeAll(){
+  const live=sales.filter(r=>!r.cancel).length,unsent=sales.filter(r=>!r.synced).length;
+  let msg=`このスマホの販売記録 ${live}件、受け取った結果 ${Object.keys(received).length}台分、商品などの設定をすべて消します。<b>元に戻せません。</b>`;
+  if(live)msg+=gasOn()&&!unsent?'<br><br>Googleシートへは全部送信済みです。':`<br><br><b>結果をまとめ役に渡しましたか？</b>（「集計」→「結果をQRで見せる」）${gasOn()&&unsent?`<br>Googleシートへまだ送れていない記録が ${unsent}件 あります。`:''}`;
+  if(!await confirmBox('データを全部消す',msg,'全部消す',true))return;
+  for(const k of Object.keys(localStorage))if(k.startsWith('hanbai.'))localStorage.removeItem(k);
+  try{for(const k of await caches.keys())if(k.startsWith('hanbai-'))await caches.delete(k);}catch{}
+  try{const reg=await navigator.serviceWorker?.getRegistration();if(reg)await reg.unregister();}catch{}
+  clearInterval(statusTimer);
+  document.querySelector('nav').style.display='none';$('#badge').style.display='none';
+  $('#eventName').textContent='自治会 物品販売';$('#title').textContent='削除しました';
+  app.innerHTML=`<section class="card"><h2>このスマホから物品販売のデータを消しました</h2>
+    ${isInstalled()||!isApple()?'<p class="note" style="font-size:15px;color:var(--ink)">ホーム画面にアプリのアイコンがあれば、<b>アイコンを長押し →「アンインストール」</b>（または「削除」）で消してください。</p>':''}
+    <p class="note" style="font-size:15px;color:var(--ink)">この画面は閉じてかまいません。また使うときは、アプリのアドレスを開き直してください。</p></section>`;
+  sales=[];received={};
 }
 
 async function receiveCfg(p){

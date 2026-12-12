@@ -202,13 +202,15 @@ function voucherTable(s){
 }
 
 // ----- Googleシート連携（任意） -----
+// 電波が弱いと応答が返らないまま待ち続けるので、15秒で打ち切る（記録はスマホに残り、後で送り直す）
+const gasFetch=(url,opt={})=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),15000);return fetch(url,{...opt,signal:c.signal}).finally(()=>clearTimeout(t));};
 let pushing=false;
 async function pushSales(){
   if(!gasOn()||pushing||!navigator.onLine)return updateBadge();
   const todo=sales.filter(r=>!r.synced);if(!todo.length)return updateBadge();
   pushing=true;
   try{
-    const res=await fetch(config.gasUrl,{method:'POST',body:JSON.stringify({action:'upsert',eventId:config.eventId,eventName:config.eventName,sales:todo})});
+    const res=await gasFetch(config.gasUrl,{method:'POST',body:JSON.stringify({action:'upsert',eventId:config.eventId,eventName:config.eventName,sales:todo})});
     const j=await res.json();if(!j.ok)throw Error(j.error||'送信エラー');
     const ids=new Set(todo.map(r=>r.id+':'+r.cancel));
     for(const r of sales)if(ids.has(r.id+':'+r.cancel))r.synced=true;
@@ -221,7 +223,7 @@ async function pullRemote(quiet){
   if(!gasOn())return;
   try{
     await pushSales();
-    const res=await fetch(config.gasUrl+(config.gasUrl.includes('?')?'&':'?')+'action=list&eventId='+encodeURIComponent(config.eventId));
+    const res=await gasFetch(config.gasUrl+(config.gasUrl.includes('?')?'&':'?')+'action=list&eventId='+encodeURIComponent(config.eventId));
     const j=await res.json();if(!j.ok)throw Error(j.error||'読み込みエラー');
     remote={t:Date.now(),sales:j.sales};save(KEY.remote,remote);
     if(!quiet)toast('全体の記録を読み込みました');
@@ -382,7 +384,7 @@ function renderSettings(){
     dialog(`<h2>設定のQR</h2><div class="qrbox">${svg}</div><p class="note">${esc(config.eventName)}：商品${config.products.length}種・商品券${config.vouchers.length}種${config.gasUrl?'・Googleシート連携あり':''}</p><p class="note">ほかのスマホのカメラで読み取って、表示されたリンクを開いてください。読み取った後、そのスマホで名前を入れます。</p><button class="btn wide" data-close>閉じる</button>`);};
   $('#saveGas').onclick=()=>{const u=$('#gas').value.trim();if(u&&!/^https:\/\/script\.google(usercontent)?\.com\//.test(u))return toast('Google Apps ScriptのURLではないようです');config.gasUrl=u;save(KEY.config,config);toast(u?'保存しました':'連携をやめました');render();pushSales();};
   $('#testGas').onclick=async()=>{const u=$('#gas').value.trim();if(!u)return toast('URLを入れてください');
-    try{const j=await (await fetch(u)).json();toast(j.ok?'つながりました':'応答がおかしいです');}catch{toast('つながりません（URL・公開設定を確認）',3500);}};
+    try{const j=await (await gasFetch(u)).json();toast(j.ok?'つながりました':'応答がおかしいです');}catch{toast('つながりません（URL・公開設定を確認）',3500);}};
   $('#newEvent').onclick=async()=>{
     if(!await confirmBox('新しい販売会',`この端末の記録 ${sales.length}件と、受け取った結果 ${Object.keys(received).length}台分を消します。元に戻せません。<br>商品・商品券の登録は残ります。`,'消して始める',true))return;
     config.eventId=rid(8);sales=[];received={};remote=null;cart=emptyCart();

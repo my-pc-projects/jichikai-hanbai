@@ -1,7 +1,7 @@
 // オフライン用キャッシュ。ファイルを直したら CACHE の数字を1つ上げる。
 // 保存済みの画面をすぐに出し（電波が弱くても待たない）、電波があれば裏で新しい版を取っておく。
 // 新しい版は、次に開いたときから使われる。
-const CACHE='hanbai-v3';
+const CACHE='hanbai-v4';
 const ASSETS=['./','./index.html','./style.css','./app.js','./xlsx.js','./qr.js','./manifest.json','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(a=>new Request(a,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('hanbai-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

@@ -1,6 +1,7 @@
 // 自治会 物品販売（スマホだけで動く版）
 // 記録は各スマホの中（localStorage）。集計はQRコード／ファイル受け渡し、またはGoogleシート連携（任意）で行う。
 'use strict';
+const APP_VERSION='4（2026-12-12）';  // 直したら sw.js の CACHE と一緒に上げる
 const $=s=>document.querySelector(s);
 const app=$('#app');
 const yen=n=>(Math.round(n)||0).toLocaleString('ja-JP')+'円';
@@ -335,11 +336,13 @@ function exportExcel(src,label='集計'){
 function renderSettings(){
   const pRows=config.products.map((p,i)=>`<div class="edit"><input data-p="${i}" data-k="name" value="${esc(p.name)}" placeholder="商品名"><input data-p="${i}" data-k="price" inputmode="numeric" value="${p.price}" placeholder="値段"><input data-p="${i}" data-k="stock" inputmode="numeric" value="${p.stock||''}" placeholder="個数"><button data-pdel="${i}" aria-label="削除">✕</button></div>`).join('');
   const vRows=config.vouchers.map((v,i)=>`<div class="edit v"><input data-v="${i}" data-k="name" value="${esc(v.name)}" placeholder="商品券の名前"><input data-v="${i}" data-k="value" inputmode="numeric" value="${v.value}" placeholder="額面"><button data-vdel="${i}" aria-label="削除">✕</button></div>`).join('');
+  const staff=isStaff();
   app.innerHTML=`
   <section class="card"><h2>このスマホ</h2>
     <label class="f" for="devName">このスマホの名前（集計で使います）</label><input id="devName" value="${esc(device.name)}" placeholder="例：受付A、山田">
+    <p class="note">このスマホの役割：<b>${staff?'担当':'まとめ役'}</b></p>
   </section>
-  <section class="card"><h2>販売会</h2>
+  ${staff?staffSettings():`<section class="card"><h2>販売会</h2>
     <label class="f" for="evName">販売会の名前</label><input id="evName" value="${esc(config.eventName)}">
     <h3>商品（名前・値段・準備した個数）</h3>
     <div class="edit"><span class="h">商品名</span><span class="h">値段(円)</span><span class="h">個数</span><span></span></div>
@@ -352,24 +355,28 @@ function renderSettings(){
     <p class="note">まとめ役のスマホで設定して保存し、このボタンでQRを出します。ほかのスマホのカメラで読み取ると、商品・商品券・連携先がそのまま入ります。</p>
     <button class="btn primary wide" id="cfgQr">設定をQRで見せる</button>
   </section>
+  ${pinCard()}
   <section class="card"><h2>Googleシート連携（任意）</h2>
     <p class="note">入れると、販売のたびに記録がGoogleシートへ送られ、「状況」で<b>全スマホ合計の売上・残り個数・商品券の枚数</b>が見られます。電波が切れても記録はスマホに残り、つながったときに送られます。作り方は「使い方」の資料を見てください。空欄ならスマホだけで動きます。</p>
     <label class="f" for="gas">ウェブアプリのURL（https://script.google.com/macros/s/…/exec）</label><input id="gas" value="${esc(config.gasUrl)}" placeholder="使わないときは空欄">
     <div class="row" style="margin-top:8px"><button class="btn grow" id="saveGas">URLを保存</button><button class="btn grow" id="testGas">つながるか試す</button></div>
-  </section>
+  </section>`}
   <section class="card"><h2>記録の整理</h2>
     <p class="note">この端末の記録：${sales.length}件（未取消 ${sales.filter(r=>!r.cancel).length}件）／受け取った結果：${Object.keys(received).length}台</p>
-    <p class="note">次の販売会を始めるときに使います。消す前に「集計」でExcel出力・記録ファイル送信を済ませてください。</p>
-    <button class="btn danger wide" id="newEvent">記録を消して新しい販売会にする</button>
-    <p class="note" style="margin-top:12px">販売会ID：${esc(config.eventId)}　スマホID：${esc(device.id)}</p>
+    <p class="note">${staff?'販売会が終わり、まとめ役に結果を渡し終えたときに使います。次の販売会の設定は、まとめ役のQRで受け取ります。':'次の販売会を始めるときに使います。消す前に「集計」でExcel出力・記録ファイル送信を済ませてください。'}</p>
+    <button class="btn danger wide" id="newEvent">${staff?'このスマホの記録を消す':'記録を消して新しい販売会にする'}</button>
+    <p class="note" style="margin-top:12px">販売会ID：${esc(config.eventId)}　スマホID：${esc(device.id)}　アプリの版：${APP_VERSION}</p>
   </section>
   ${installCard()}`;
   const readForm=()=>{
     app.querySelectorAll('[data-p]').forEach(el=>{const p=config.products[el.dataset.p],k=el.dataset.k;p[k]=k==='name'?el.value.trim():Math.max(0,int(el.value));});
     app.querySelectorAll('[data-v]').forEach(el=>{const v=config.vouchers[el.dataset.v],k=el.dataset.k;v[k]=k==='name'?el.value.trim():Math.max(0,int(el.value));});
-    config.eventName=$('#evName').value.trim()||'自治会 物品販売';config.voucherChange=$('#vChange').checked;
+    if($('#evName')){config.eventName=$('#evName').value.trim()||'自治会 物品販売';config.voucherChange=$('#vChange').checked;}
     device.name=$('#devName').value.trim();
   };
+  $('#devName').onchange=()=>{device.name=$('#devName').value.trim();save(KEY.device,device);render();};
+  $('#becomeMaster')&&($('#becomeMaster').onclick=becomeMaster);
+  if(!staff){
   $('#addP').onclick=()=>{readForm();config.products.push({id:rid(4),name:'',price:0,stock:0});renderSettings();app.querySelector(`[data-p="${config.products.length-1}"]`).focus();};
   $('#addV').onclick=()=>{readForm();config.vouchers.push({id:rid(4),name:'商品券',value:500});renderSettings();};
   app.querySelectorAll('[data-pdel]').forEach(b=>b.onclick=()=>{readForm();config.products.splice(+b.dataset.pdel,1);renderSettings();});
@@ -378,21 +385,57 @@ function renderSettings(){
     config.products=config.products.filter(p=>p.name);config.vouchers=config.vouchers.filter(v=>v.name&&v.value>0);
     if(config.products.some(p=>!(p.price>0)))return toast('値段が0円の商品があります');
     save(KEY.config,config);save(KEY.device,device);toast('保存しました');render();};
-  $('#devName').onchange=()=>{device.name=$('#devName').value.trim();save(KEY.device,device);render();};
   $('#cfgQr').onclick=()=>{readForm();save(KEY.config,config);save(KEY.device,device);
-    const payload={k:'cfg',i:config.eventId,e:config.eventName,p:config.products.map(p=>[p.id,p.name,p.price,p.stock||0]),v:config.vouchers.map(v=>[v.id,v.name,v.value]),c:config.voucherChange?1:0,g:config.gasUrl||''};
+    const payload={k:'cfg',i:config.eventId,e:config.eventName,p:config.products.map(p=>[p.id,p.name,p.price,p.stock||0]),v:config.vouchers.map(v=>[v.id,v.name,v.value]),c:config.voucherChange?1:0,g:config.gasUrl||'',h:config.pinHash||''};
     let svg;try{svg=QR.toSvg(baseUrl()+'#cfg='+toCode(payload));}catch(e){return toast(e.message);}
     dialog(`<h2>設定のQR</h2><div class="qrbox">${svg}</div><p class="note">${esc(config.eventName)}：商品${config.products.length}種・商品券${config.vouchers.length}種${config.gasUrl?'・Googleシート連携あり':''}</p><p class="note">ほかのスマホのカメラで読み取って、表示されたリンクを開いてください。読み取った後、そのスマホで名前を入れます。</p><button class="btn wide" data-close>閉じる</button>`);};
   $('#saveGas').onclick=()=>{const u=$('#gas').value.trim();if(u&&!/^https:\/\/script\.google(usercontent)?\.com\//.test(u))return toast('Google Apps ScriptのURLではないようです');config.gasUrl=u;save(KEY.config,config);toast(u?'保存しました':'連携をやめました');render();pushSales();};
   $('#testGas').onclick=async()=>{const u=$('#gas').value.trim();if(!u)return toast('URLを入れてください');
     try{const j=await (await gasFetch(u)).json();toast(j.ok?'つながりました':'応答がおかしいです');}catch{toast('つながりません（URL・公開設定を確認）',3500);}};
+  $('#savePin').onclick=async()=>{const v=$('#pin').value.trim();
+    if(v&&!/^\d{4,8}$/.test(v))return toast('数字4〜8けたで入れてください');
+    config.pinHash=v?await pinHash(v):'';save(KEY.config,config);toast(v?'暗証番号を決めました。設定のQRを配り直してください':'暗証番号をなしにしました',3500);renderSettings();};
+  }
   $('#newEvent').onclick=async()=>{
-    if(!await confirmBox('新しい販売会',`この端末の記録 ${sales.length}件と、受け取った結果 ${Object.keys(received).length}台分を消します。元に戻せません。<br>商品・商品券の登録は残ります。`,'消して始める',true))return;
-    config.eventId=rid(8);sales=[];received={};remote=null;cart=emptyCart();
+    if(!await confirmBox(staff?'このスマホの記録を消す':'新しい販売会',`この端末の記録 ${sales.length}件と、受け取った結果 ${Object.keys(received).length}台分を消します。元に戻せません。<br>商品・商品券の登録は残ります。`,'消す',true))return;
+    if(!staff)config.eventId=rid(8);sales=[];received={};remote=null;cart=emptyCart();
     save(KEY.config,config);save(KEY.sales,sales);save(KEY.received,received);save(KEY.cart,cart);localStorage.removeItem(KEY.remote);
-    toast('新しい販売会にしました');renderSettings();};
+    toast(staff?'記録を消しました':'新しい販売会にしました');renderSettings();};
   $('#installApp')&&($('#installApp').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();const r=await installPrompt.userChoice;installPrompt=null;if(r.outcome==='accepted')toast('ホーム画面にアプリを入れました');renderSettings();});
   $('#wipeAll').onclick=wipeAll;
+}
+
+// ----- まとめ役と担当 -----
+// まとめ役のスマホだけが商品・値段などを変えられる。設定のQRを読み込んだスマホは担当になる。
+// （記録の前からあるスマホは role がないので、まとめ役として扱う）
+const isStaff=()=>device.role==='staff';
+async function pinHash(pin){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('hanbai-pin:'+pin));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
+function staffSettings(){
+  const pRows=config.products.map(p=>`<tr><td>${esc(p.name)}</td><td class="num">${yen(p.price)}</td><td class="num">${p.stock||'—'}</td></tr>`).join('');
+  const vRows=config.vouchers.map(v=>`<tr><td>${esc(v.name)}</td><td class="num">${yen(v.value)}</td></tr>`).join('');
+  return `<section class="card"><h2>販売会：${esc(config.eventName)}</h2>
+    <p class="note">このスマホは<b>担当</b>なので、商品・値段などは変えられません（まとめ役のスマホで決めたものを使います）。変わったときは、まとめ役に「設定のQR」をもう一度見せてもらい、読み取ってください。</p>
+    <table><tr><th>商品</th><th class="num">値段</th><th class="num">個数</th></tr>${pRows}</table>
+    ${vRows?`<h3>商品券</h3><table>${vRows}</table>`:''}
+    <p class="note">商品券のお釣り：${config.voucherChange?'出す':'出さない'}／Googleシート連携：${config.gasUrl?'あり':'なし'}</p>
+    <h3>まとめ役が来られないとき</h3>
+    <p class="note">このスマホをまとめ役に切り替えると、商品・値段を変えたり、設定のQRを出したりできます${config.pinHash?'（まとめ役の暗証番号が要ります）':''}。</p>
+    <button class="btn wide" id="becomeMaster">まとめ役に切り替える</button></section>`;
+}
+function pinCard(){
+  return `<section class="card"><h2>まとめ役の暗証番号（任意）</h2>
+    <p class="note">担当のスマホを「まとめ役に切り替える」ときに必要になる番号です。決めたら、設定のQRを配り直してください。いまは<b>${config.pinHash?'決めてあります':'決めていません'}</b>${config.pinHash?'':'（担当のスマホでも、確認のあと誰でも切り替えられます）'}。</p>
+    <label class="f" for="pin">数字4〜8けた（空欄で保存すると、なしにします）</label><input id="pin" type="password" inputmode="numeric" autocomplete="off">
+    <button class="btn wide" id="savePin" style="margin-top:8px">暗証番号を保存</button></section>`;
+}
+async function becomeMaster(){
+  if(config.pinHash){
+    const pin=await new Promise(res=>dialog(`<h2>まとめ役に切り替える</h2><p class="note">まとめ役の暗証番号を入れてください。</p><input id="pinIn" type="password" inputmode="numeric" autocomplete="off"><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-no>やめる</button><button class="btn primary" data-yes>切り替える</button></div>`,d=>{
+      d.querySelector('[data-no]').onclick=()=>{d.close();res(null);};d.querySelector('[data-yes]').onclick=()=>{const v=d.querySelector('#pinIn').value.trim();d.close();res(v);};d.oncancel=()=>res(null);setTimeout(()=>d.querySelector('#pinIn').focus(),50);}));
+    if(pin===null)return;
+    if(await pinHash(pin)!==config.pinHash)return toast('暗証番号が違います',3000);
+  }else if(!await confirmBox('まとめ役に切り替える','このスマホで商品・値段を変えたり、設定のQRを出したりできるようになります。<br>ほかにまとめ役のスマホがある場合は、その人と相談してから切り替えてください。','切り替える'))return;
+  device.role='master';save(KEY.device,device);toast('このスマホをまとめ役にしました');renderSettings();
 }
 
 // ----- このスマホにアプリを入れる／消す -----
@@ -431,10 +474,11 @@ async function wipeAll(){
 
 async function receiveCfg(p){
   const same=p.i===config.eventId,live=sales.filter(r=>!r.cancel).length;
-  let msg=`「${esc(p.e)}」の設定（商品${p.p.length}種・商品券${p.v.length}種${p.g?'・Googleシート連携あり':''}）を読み込みますか？`;
+  let msg=`「${esc(p.e)}」の設定（商品${p.p.length}種・商品券${p.v.length}種${p.g?'・Googleシート連携あり':''}）を読み込みますか？<br>読み込むと、このスマホは<b>担当</b>になり、商品・値段は変えられなくなります。`;
   if(!same&&live)msg+=`<br><br><b>このスマホには別の販売会の記録が ${live}件 あります。</b>読み込むとその記録は消えます。必要なら先に「やめる」を押して、集計でファイル保存してください。`;
   if(!await confirmBox('設定の読み込み',msg,'読み込む',!same&&live>0))return;
-  Object.assign(config,{eventId:p.i,eventName:p.e,products:p.p.map(([id,name,price,stock])=>({id,name,price,stock})),vouchers:p.v.map(([id,name,value])=>({id,name,value})),voucherChange:!!p.c,gasUrl:p.g||''});
+  Object.assign(config,{eventId:p.i,eventName:p.e,products:p.p.map(([id,name,price,stock])=>({id,name,price,stock})),vouchers:p.v.map(([id,name,value])=>({id,name,value})),voucherChange:!!p.c,gasUrl:p.g||'',pinHash:p.h||''});
+  device.role='staff';save(KEY.device,device);
   if(!same){sales=[];received={};remote=null;save(KEY.sales,sales);save(KEY.received,received);localStorage.removeItem(KEY.remote);}
   cart=emptyCart();save(KEY.cart,cart);save(KEY.config,config);
   toast('設定を読み込みました');go(device.name?'sale':'settings');
